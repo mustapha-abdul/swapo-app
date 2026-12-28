@@ -3,6 +3,10 @@ import { SAMPLES, GROUPS, seed, upgrade } from './data.js';
 import { findMatches, isLive, toggle, ago, escapeHtml as e } from './logic.js';
 
 let state = upgrade(load());
+const systemTheme = matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+let guestTheme = systemTheme;
+const theme = () => state?.theme || guestTheme;
+const themeButton = () => `<button class="btn ib" data-act="theme" aria-label="Switch to ${theme() === 'dark' ? 'light' : 'dark'} mode">${icon(theme() === 'dark' ? 'sun' : 'moon', 18)}</button>`;
 let query = '';
 let videoFeed = 'all';
 let muted = true;
@@ -20,6 +24,7 @@ const PATHS = {
   cam: '<path d="M4 8h4l2-3h4l2 3h4v11H4z"/><circle cx="12" cy="13" r="3.5"/>', heart: '<path d="M12 20s-8-5-8-11a4.500 4.500 0 018-3 4.500 4.500 0 018 3c0 6-8 11-8 11z"/>',
   video: '<path d="M4 4h16v16H4zM10 9l5 3-5 3z"/>', save: '<path d="M6 4h12v16l-6-4-6 4z"/>', repost: '<path d="M4 11V8h13l-3-3M20 13v3H7l3 3"/>',
   mic: '<path d="M12 4a3 3 0 00-3 3v4a3 3 0 006 0V7a3 3 0 00-3-3zM6 11a6 6 0 0012 0M12 17v3"/>', sound: '<path d="M4 9h4l5-4v14l-5-4H4zM17 9a4 4 0 010 6"/>', mute: '<path d="M4 9h4l5-4v14l-5-4H4zM17 10l4 4M21 10l-4 4"/>', smile: '<circle cx="12" cy="12" r="9"/><path d="M8 14s1.500 2 4 2 4-2 4-2M9 9h.01M15 9h.01"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.500 1.500M17.500 17.500L19 19M19 5l-1.500 1.500M6.500 17.500L5 19"/>', moon: '<path d="M20 14.500A8 8 0 019.500 4 8 8 0 1020 14.500z"/>',
   share: '<path d="M14 5l6 6-6 6v-4c-6 0-9 2-10 6 0-8 4-11 10-11z"/>', more: '<path d="M5 12h.01M12 12h.01M19 12h.01"/>',
 };
 const icon = (name, size = 20) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${PATHS[name]}</svg>`;
@@ -106,7 +111,7 @@ const views = {
     if (filter === 'near') posts = posts.filter((p) => biz(p.by).city.toLowerCase() === state.me.city.toLowerCase());
     if (filter === 'videos') posts = posts.filter((p) => p.kind === 'video');
     const owners = [...new Set(liveStatuses().map((s) => s.by).filter((id) => id !== 'me'))];
-    return `<header class="top brand"><img src="assets/icon.svg" alt=""><div><h1>Swapo</h1><small>by Rizqen International</small></div><a class="btn ib" href="#/explore" aria-label="Explore">${icon('search')}</a><a class="btn ib" href="#/alerts" aria-label="Notifications">${icon('bell')}</a></header>
+    return `<header class="top brand"><img src="assets/icon.svg" alt=""><div><h1>Swapo</h1><small>by Rizqen International</small></div>${themeButton()}<a class="btn ib" href="#/explore" aria-label="Explore">${icon('search')}</a><a class="btn ib" href="#/alerts" aria-label="Notifications">${icon('bell')}</a></header>
       <div class="glass ring"><a href="#/new/status"><span class="av add" style="--s:52px">+</span><small>Status</small></a>
       ${liveStatuses().some((s) => s.by === 'me') ? `<a href="#/status/me">${avatar('me', 52)}<small>You</small></a>` : ''}
       ${owners.map((id) => `<a href="#/status/${id}">${avatar(id, 52)}<small>${e(biz(id).name.split(' ')[0])}</small></a>`).join('')}</div>
@@ -189,7 +194,7 @@ const views = {
       ${[['name', 'Business name', 40], ['trade', 'What you do', 40], ['city', 'City', 30], ['place', 'Area or market', 60], ['about', 'About', 160]].map(([k, label, max]) => `<label class="lab">${label}<input class="field" name="${k}" value="${e(m[k])}" maxlength="${max}" ${k === 'name' || k === 'city' ? 'required' : ''}></label>`).join('')}
       <button class="primary big">Save</button></form>
       <div class="head"><b>Settings</b></div>
-      <button class="btn big" data-act="theme">Switch to ${state.theme === 'dark' ? 'light' : 'dark'} mode</button>
+      <button class="btn big" data-act="theme">Switch to ${theme() === 'dark' ? 'light' : 'dark'} mode</button>
       <button class="btn big" data-act="autoplay">Auto-play videos: ${state.autoplay ? 'On' : 'Off (saves data)'}</button>
       <button class="btn big danger" data-act="reset">Delete my data from this phone</button>
       <p class="note">This first version saves everything on this phone only. Other people cannot see it until accounts are added.</p>`;
@@ -291,7 +296,7 @@ function results(query) {
 }
 
 function welcome() {
-  return `<div class="welcome"><img class="logo" src="assets/logo-dark.svg" alt="Swapo"><img src="assets/welcome.svg" alt=""><h1>Meet. Follow. Exchange.</h1><p>Where business owners find each other and swap goods face to face.</p>
+  return `<div class="welcome"><div class="corner">${themeButton()}</div><img class="logo" src="assets/logo-dark.svg" alt="Swapo"><img src="assets/welcome.svg" alt=""><h1>Meet. Follow. Exchange.</h1><p>Where business owners find each other and swap goods face to face.</p>
     <form data-form="join"><input class="field" name="name" placeholder="Business name" required maxlength="40"><input class="field" name="trade" placeholder="What you sell or do" required maxlength="40"><input class="field" name="city" placeholder="Your city" required maxlength="30"><button class="primary big">Create my business page</button></form>
     <small>A product of Rizqen International. This preview saves on your phone only and shows sample businesses.</small></div>`;
 }
@@ -306,7 +311,8 @@ async function fillMedia() {
 function render(keepScroll = false) {
   const y = window.scrollY;
   const reelY = document.querySelector('.reels')?.scrollTop || 0;
-  document.documentElement.dataset.theme = state?.theme || 'dark';
+  document.documentElement.dataset.theme = theme();
+  document.querySelector('meta[name=theme-color]').content = theme() === 'light' ? '#ffffff' : '#0f0f14';
   sheet.innerHTML = '';
   if (!state) app.innerHTML = welcome();
   else {
@@ -439,7 +445,7 @@ const actions = {
   },
   record: (id) => { record(id); return false; },
   filter: (id) => { state.filter = id; },
-  theme: () => { state.theme = state.theme === 'dark' ? 'light' : 'dark'; },
+  theme: () => { const next = theme() === 'dark' ? 'light' : 'dark'; if (state) return void (state.theme = next); guestTheme = next; render(); return false; },
   removeFollower: (id) => { state.followers = state.followers.filter((x) => x !== id); },
   removeWanted: (i) => { state.wanted.splice(Number(i), 1); },
   removeAdvert: (id) => { state.showcase = state.showcase.filter((c) => c.id !== id); },
@@ -468,6 +474,7 @@ const actions = {
 const forms = {
   join(data) {
     state = upgrade(seed({ name: data.name, trade: data.trade, city: data.city, place: '', about: '', color: 'v' }));
+    state.theme = guestTheme;
     commit(); go('/me'); render();
   },
   async post(data) {
