@@ -1,9 +1,14 @@
 import { load, save, reset, putMedia, mediaUrl } from './store.js';
-import { SAMPLES, seed } from './data.js';
+import { SAMPLES, GROUPS, seed, upgrade } from './data.js';
 import { findMatches, isLive, toggle, ago, escapeHtml as e } from './logic.js';
 
-let state = load();
+let state = upgrade(load());
 let query = '';
+let videoFeed = 'all';
+let muted = true;
+let replying = null; // { thread, text }
+let recorder = null;
+let chatQuery = '';
 const app = document.getElementById('app');
 const sheet = document.getElementById('sheet');
 
@@ -13,6 +18,8 @@ const PATHS = {
   swap: '<path d="M5 9h13l-3-3M19 15H6l3 3"/>', bell: '<path d="M6 17v-6a6 6 0 0112 0v6l2 1H4zM10 21h4"/>', back: '<path d="M15 5l-7 7 7 7"/>',
   send: '<path d="M4 12l16-8-6 16-3-6z"/>', pin: '<path d="M12 21s7-6 7-12a7 7 0 10-14 0c0 6 7 12 7 12z"/><circle cx="12" cy="9" r="2"/>',
   cam: '<path d="M4 8h4l2-3h4l2 3h4v11H4z"/><circle cx="12" cy="13" r="3.5"/>', heart: '<path d="M12 20s-8-5-8-11a4.500 4.500 0 018-3 4.500 4.500 0 018 3c0 6-8 11-8 11z"/>',
+  video: '<path d="M4 4h16v16H4zM10 9l5 3-5 3z"/>', save: '<path d="M6 4h12v16l-6-4-6 4z"/>', repost: '<path d="M4 11V8h13l-3-3M20 13v3H7l3 3"/>',
+  mic: '<path d="M12 4a3 3 0 00-3 3v4a3 3 0 006 0V7a3 3 0 00-3-3zM6 11a6 6 0 0012 0M12 17v3"/>', sound: '<path d="M4 9h4l5-4v14l-5-4H4zM17 9a4 4 0 010 6"/>', mute: '<path d="M4 9h4l5-4v14l-5-4H4zM17 10l4 4M21 10l-4 4"/>', smile: '<circle cx="12" cy="12" r="9"/><path d="M8 14s1.500 2 4 2 4-2 4-2M9 9h.01M15 9h.01"/>',
   share: '<path d="M14 5l6 6-6 6v-4c-6 0-9 2-10 6 0-8 4-11 10-11z"/>', more: '<path d="M5 12h.01M12 12h.01M19 12h.01"/>',
 };
 const icon = (name, size = 20) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${PATHS[name]}</svg>`;
@@ -34,12 +41,13 @@ function toast(message) {
 }
 
 const top = (title, sub = '', right = '') => `<header class="top"><button class="ghost ib" data-act="back" aria-label="Back">${icon('back')}</button><div><h1>${e(title)}</h1>${sub ? `<small>${e(sub)}</small>` : ''}</div>${right}</header>`;
-const nav = (on) => `<nav>${[['home', 'Home', 'home'], ['explore', 'Explore', 'search'], ['new', 'Post', 'plus'], ['chats', 'Chats', 'chat'], ['me', 'Business', 'shop']]
+const nav = (on) => `<nav>${[['home', 'Home', 'home'], ['videos', 'Videos', 'video'], ['new', 'Post', 'plus'], ['chats', 'Chats', 'chat'], ['me', 'Business', 'shop']]
   .map(([path, label, i]) => `<a href="#/${path}" class="${path === 'new' ? 'plus' : ''} ${on === path ? 'on' : ''}" aria-label="${label}">${icon(i, 22)}${path === 'new' ? '' : `<em>${label}</em>`}</a>`).join('')}</nav>`;
 const tabs = (items, current, act) => `<div class="tabs">${items.map(([key, label]) => `<button class="${key === current ? 'on' : ''}" data-act="${act}" data-id="${key}">${label}</button>`).join('')}</div>`;
 
 const media = (item, cls = '') => {
   if (item.media) {
+    if (item.kind === 'audio') return `<audio class="voice" data-media="${e(item.media)}" controls preload="metadata"></audio>`;
     return item.kind === 'video'
       ? `<video class="media ${cls}" data-media="${e(item.media)}" controls playsinline preload="metadata"></video>`
       : `<img class="media ${cls}" data-media="${e(item.media)}" alt="${e(item.text || item.title || 'Product photo')}">`;
@@ -51,16 +59,40 @@ const trade = (have, want, a = 'Has', b = 'Wants') => (have || want
 
 const followButton = (id) => `<button class="chip ${state.following.includes(id) ? '' : 'solid'}" data-act="follow" data-id="${id}">${state.following.includes(id) ? 'Following' : 'Follow'}</button>`;
 
+const REACTIONS = { like: '👍', love: '❤️', wow: '😮', thanks: '🙏' };
+const findPost = (id) => state.posts.find((p) => p.id === id);
+const likeCount = (post) => (post.likes || 0) + (state.reactions[post.id] ? 1 : 0);
+const commentCount = (post) => (state.comments[post.id] || []).length;
+const reactLabel = (id) => (state.reactions[id] ? `<span class="emoji">${REACTIONS[state.reactions[id]]}</span>` : icon('smile', 19));
+
 function postCard(post) {
-  const b = biz(post.by); const mine = post.by === 'me'; const liked = state.likes.includes(post.id);
+  const b = biz(post.by); const mine = post.by === 'me';
+  const original = post.ref ? findPost(post.ref) : null;
+  const shown = original || post;
   return `<article class="card">
-    <header><a href="#/b/${post.by}">${avatar(post.by)}</a><a class="who" href="#/b/${post.by}"><b>${e(b.name)}</b><small>${e(b.city)} · ${ago(post.at)}</small></a>
+    <header><a href="#/b/${post.by}">${avatar(post.by)}</a><a class="who" href="#/b/${post.by}"><b>${e(b.name)}</b><small>${original ? 'reposted · ' : ''}${e(b.city)} · ${ago(post.at)}</small></a>
     ${mine ? `<button class="ghost ib" data-act="postMenu" data-id="${post.id}" aria-label="Post options">${icon('more')}</button>` : followButton(post.by)}</header>
-    ${post.text ? `<p>${e(post.text)}</p>` : ''}${media(post)}${trade(post.have, post.want)}
-    <div class="acts"><button class="ghost ${liked ? 'liked' : ''}" data-act="like" data-id="${post.id}">${icon('heart', 19)} ${(post.likes || 0) + (liked ? 1 : 0)}</button><button class="ghost" data-act="share" data-id="${post.by}">${icon('share', 19)} Share</button></div>
-    ${mine ? '' : `<div class="row"><button class="primary" data-act="offerSheet" data-id="${post.by}" data-want="${e(post.have || '')}">Make an offer</button><a class="btn ib" href="#/chat/${post.by}" aria-label="Message">${icon('chat')}</a></div>`}
+    ${original ? `<a class="from" href="#/post/${original.id}">From <b>${e(biz(original.by).name)}</b></a>` : ''}
+    ${shown.text ? `<p>${e(shown.text)}</p>` : ''}${media(shown)}${trade(shown.have, shown.want)}
+    <div class="acts"><button class="ghost ${state.reactions[post.id] ? 'liked' : ''}" data-act="reactSheet" data-id="${post.id}" aria-label="React">${reactLabel(post.id)} ${likeCount(post)}</button><a class="ghost" href="#/post/${post.id}" aria-label="Comments">${icon('chat', 19)} ${commentCount(post)}</a><button class="ghost" data-act="repost" data-id="${shown.id}" aria-label="Repost">${icon('repost', 19)}</button><button class="ghost" data-act="share" data-id="${shown.by}" aria-label="Share">${icon('share', 19)}</button><button class="ghost end ${state.saved.includes(post.id) ? 'liked' : ''}" data-act="savePost" data-id="${post.id}" aria-label="Save">${icon('save', 19)}</button></div>
+    ${shown.by === 'me' ? '' : `<div class="row"><button class="primary" data-act="offerSheet" data-id="${shown.by}" data-want="${e(shown.have || '')}">Make an offer</button><a class="btn ib" href="#/chat/${shown.by}" aria-label="Message">${icon('chat')}</a></div>`}
   </article>`;
 }
+
+function reel(post) {
+  const b = biz(post.by);
+  return `<section class="reel" data-post="${post.id}">
+    ${post.media ? `<video data-media="${e(post.media)}" loop playsinline muted preload="metadata" aria-label="${e(post.text || 'Video')}"></video><button class="playbtn" data-act="playVideo" aria-label="Play or pause"></button>` : `<div class="fake ${post.art}">${icon('shop', 64)}<small>Sample video</small></div>`}
+    <div class="side"><a href="#/b/${post.by}">${avatar(post.by, 48)}</a>
+      <button class="${state.reactions[post.id] ? 'liked' : ''}" data-act="like" data-id="${post.id}" aria-label="Like">${icon('heart', 28)}<span>${likeCount(post)}</span></button>
+      <a href="#/post/${post.id}" aria-label="Comments">${icon('chat', 28)}<span>${commentCount(post)}</span></a>
+      <button class="${state.saved.includes(post.id) ? 'liked' : ''}" data-act="savePost" data-id="${post.id}" aria-label="Save">${icon('save', 28)}<span>Save</span></button>
+      <button data-act="share" data-id="${post.by}" aria-label="Share">${icon('share', 28)}<span>Share</span></button></div>
+    <div class="caption"><div class="line"><a href="#/b/${post.by}"><b>${e(b.name)}</b></a>${post.by === 'me' ? '' : followButton(post.by)}</div>${post.text ? `<p>${e(post.text)}</p>` : ''}${trade(post.have, post.want)}
+      ${post.by === 'me' ? '' : `<button class="primary big" data-act="offerSheet" data-id="${post.by}" data-want="${e(post.have || '')}">Make an offer</button>`}</div>
+  </section>`;
+}
+
 const advert = (item) => `<div class="advert ${item.art || 'v'}">${media({ ...item, art: null }, 'fill')}<span class="label">${e(item.label)}</span><div><h2>${e(item.title)}</h2><small>${e(biz(item.by).name)} · wants ${e(item.want)}</small></div></div>`;
 const empty = (art, title, text, action = '') => `<div class="empty"><img src="assets/${art}.svg" alt=""><b>${title}</b><small>${text}</small>${action}</div>`;
 
@@ -74,7 +106,7 @@ const views = {
     if (filter === 'near') posts = posts.filter((p) => biz(p.by).city.toLowerCase() === state.me.city.toLowerCase());
     if (filter === 'videos') posts = posts.filter((p) => p.kind === 'video');
     const owners = [...new Set(liveStatuses().map((s) => s.by).filter((id) => id !== 'me'))];
-    return `<header class="top brand"><img src="assets/icon.svg" alt=""><div><h1>Swapo</h1><small>by Rizqen International</small></div><a class="btn ib" href="#/alerts" aria-label="Notifications">${icon('bell')}</a></header>
+    return `<header class="top brand"><img src="assets/icon.svg" alt=""><div><h1>Swapo</h1><small>by Rizqen International</small></div><a class="btn ib" href="#/explore" aria-label="Explore">${icon('search')}</a><a class="btn ib" href="#/alerts" aria-label="Notifications">${icon('bell')}</a></header>
       <div class="glass ring"><a href="#/new/status"><span class="av add" style="--s:52px">+</span><small>Status</small></a>
       ${liveStatuses().some((s) => s.by === 'me') ? `<a href="#/status/me">${avatar('me', 52)}<small>You</small></a>` : ''}
       ${owners.map((id) => `<a href="#/status/${id}">${avatar(id, 52)}<small>${e(biz(id).name.split(' ')[0])}</small></a>`).join('')}</div>
@@ -83,8 +115,30 @@ const views = {
       ${posts.length ? posts.map(postCard).join('') : empty('empty-posts', 'Nothing here yet', 'Follow more businesses or post something.')}${nav('home')}`;
   },
 
+  videos(first) {
+    let list = state.posts.filter((p) => p.kind === 'video' && !p.ref).sort((a, b) => b.at - a.at);
+    if (videoFeed === 'following') list = list.filter((p) => p.by === 'me' || state.following.includes(p.by));
+    if (first) list.sort((a, b) => (b.id === first) - (a.id === first));
+    return `<div class="reeltop">${tabs([['all', 'For you'], ['following', 'Following']], videoFeed, 'videoFeed')}<button class="ghost ib" data-act="sound" aria-label="Sound on or off">${icon(muted ? 'mute' : 'sound', 22)}</button></div>
+      <div class="reels">${list.map(reel).join('') || empty('empty-posts', 'No videos yet', 'Follow businesses or post a video.')}</div>${nav('videos')}`;
+  },
+
+  post(id) {
+    const post = findPost(id);
+    if (!post) return views.home();
+    const list = state.comments[id] || [];
+    return `${top('Comments')}${postCard(post)}
+      ${list.map((c) => `<div class="comment">${avatar(c.by, 34)}<div><b>${e(biz(c.by).name)}</b><p>${e(c.text)}</p><small>${ago(c.at)}${c.by === 'me' || post.by === 'me' ? ` · <button class="link" data-act="deleteComment" data-id="${id}" data-c="${c.id}">Delete</button>` : ''}</small></div></div>`).join('') || '<p class="note">Be the first to comment.</p>'}
+      <form class="compose glass" data-form="comment" data-id="${id}"><input name="text" placeholder="Write a comment" aria-label="Comment" autocomplete="off" required maxlength="300"><button class="primary ib" aria-label="Send">${icon('send', 18)}</button></form>`;
+  },
+
+  saved() {
+    const list = state.posts.filter((p) => state.saved.includes(p.id)).sort((a, b) => b.at - a.at);
+    return `${top('Saved')}${list.map(postCard).join('') || empty('empty-posts', 'Nothing saved', 'Tap the bookmark on any post or video.')}${nav('me')}`;
+  },
+
   explore() {
-    return `${top('Explore', 'Find businesses and products')}<input id="search" class="field" type="search" placeholder="Search by name, product or city" aria-label="Search" value="${e(query)}"><div id="results">${results(query)}</div>${nav('explore')}`;
+    return `${top('Explore', 'Find businesses and products')}<input id="search" class="field" type="search" placeholder="Search by name, product or city" aria-label="Search" value="${e(query)}"><div id="results">${results(query)}</div>${nav('home')}`;
   },
 
   new(type = 'post') {
@@ -102,30 +156,26 @@ const views = {
     </form>${nav('new')}`;
   },
 
-  chats() {
-    const ids = Object.keys(state.chats);
-    return `${top('Chats')}${ids.length ? ids.map((id) => {
-      const last = state.chats[id].at(-1);
-      return `<a class="glass person" href="#/chat/${id}">${avatar(id, 46)}<div><b>${e(biz(id).name)}</b><small>${e(last.text || (last.offer ? 'Exchange offer' : last.meet ? 'Meeting plan' : 'Photo or video'))}</small></div><small>${ago(last.at)}</small></a>`;
-    }).join('') : empty('empty-chats', 'No messages yet', 'Open a business profile to start a chat.')}${nav('chats')}`;
+  chats(tab = 'chats') {
+    const head = `${top('Chats')}<div class="tabs"><a class="${tab === 'chats' ? 'on' : ''}" href="#/chats">Messages</a><a class="${tab === 'groups' ? 'on' : ''}" href="#/chats/groups">Groups</a></div>`;
+    if (tab === 'groups') {
+      return `${head}${GROUPS.map((g) => `<div class="glass person"><a href="#/chat/g:${g.id}">${groupAvatar(g)}</a><a class="who" href="#/chat/g:${g.id}"><b>${e(g.name)}</b><small>${e(g.about)} · sample group</small></a><button class="chip ${state.groups.includes(g.id) ? '' : 'solid'}" data-act="joinGroup" data-id="${g.id}">${state.groups.includes(g.id) ? 'Joined' : 'Join'}</button></div>`).join('')}${nav('chats')}`;
+    }
+    return `${head}<input id="chatSearch" class="field gap" type="search" placeholder="Search chats" aria-label="Search chats" value="${e(chatQuery)}"><div id="chatList">${chatList()}</div>${nav('chats')}`;
   },
 
   chat(id) {
-    if (!SAMPLES.some((b) => b.id === id)) return views.chats();
+    const info = threadInfo(id);
+    if (!info) return views.chats();
     const list = state.chats[id] || [];
-    return `${top(biz(id).name, 'Sample business, it will not reply')}<div class="msgs">${list.map((m, i) => {
-      const side = m.from === 'me' ? 'me' : '';
-      if (m.offer) {
-        const theirs = m.from !== 'me';
-        return `<div class="glass offer"><small>${theirs ? 'Their offer' : 'Your offer'}</small>${trade(m.offer.give, m.offer.get, 'You give', 'You get')}
-          ${m.offer.state === 'open' && theirs ? `<div class="row"><button class="primary" data-act="answer" data-id="${id}" data-i="${i}" data-state="accepted">Accept</button><button class="btn" data-act="answer" data-id="${id}" data-i="${i}" data-state="declined">Decline</button></div>` : `<small class="state">${m.offer.state === 'open' ? 'Waiting for an answer' : e(m.offer.state)}</small>`}</div>`;
-      }
-      if (m.meet) return `<div class="glass meet ${side}">${icon('pin', 22)}<div><b>Meet face to face</b><small>${e(m.meet.when)} · ${e(m.meet.where)}</small></div></div>`;
-      if (m.media) return `<div class="clip ${side}">${media(m)}</div>`;
-      return `<div class="msg ${side}">${e(m.text)}<small>${ago(m.at)}</small></div>`;
-    }).join('') || empty('meet-up', 'Say hello', 'Agree on the goods, then meet in a busy public place.')}</div>
-    <div class="quick"><button class="chip" data-act="offerSheet" data-id="${id}">Make an offer</button><button class="chip" data-act="meetSheet" data-id="${id}">Plan a meeting</button></div>
-    <form class="compose glass" data-form="message" data-id="${id}"><label class="ib btn" aria-label="Send a photo or video">${icon('cam')}<input type="file" name="file" accept="image/*,video/*"></label><input name="text" placeholder="Write a message" aria-label="Message" autocomplete="off" maxlength="500"><button class="primary ib" aria-label="Send">${icon('send', 18)}</button></form>`;
+    const group = id.startsWith('g:');
+    if (group && !state.groups.includes(id.slice(2))) {
+      return `${top(info.name, 'Sample group')}${empty('empty-chats', 'Join to take part', 'Members share offers and news here.', `<button class="primary" data-act="joinGroup" data-id="${id.slice(2)}">Join group</button>`)}`;
+    }
+    return `${top(info.name, group ? 'Sample group, no one will reply' : 'Sample business, it will not reply', `<button class="ghost ib ${state.pinned.includes(id) ? 'liked' : ''}" data-act="pinChat" data-id="${id}" aria-label="Pin chat">${icon('pin', 20)}</button>`)}<div class="msgs">${list.map((m, i) => bubble(id, m, i)).join('') || empty('meet-up', 'Say hello', 'Agree on the goods, then meet in a busy public place.')}</div>
+    ${group ? '' : `<div class="quick"><button class="chip" data-act="offerSheet" data-id="${id}">Make an offer</button><button class="chip" data-act="meetSheet" data-id="${id}">Plan a meeting</button></div>`}
+    ${replying?.thread === id ? `<div class="glass replybar"><div><small>Replying to</small>${e(replying.text)}</div><button class="ghost" data-act="cancelReply" aria-label="Cancel reply">✕</button></div>` : ''}
+    <form class="compose glass" data-form="message" data-id="${id}"><label class="ib btn" aria-label="Send a photo or video">${icon('cam')}<input type="file" name="file" accept="image/*,video/*"></label><input name="text" placeholder="Write a message" aria-label="Message" autocomplete="off" maxlength="500"><button type="button" class="ib btn mic" data-act="record" data-id="${id}" aria-label="Record a voice note">${icon('mic')}</button><button class="primary ib" aria-label="Send">${icon('send', 18)}</button></form>`;
   },
 
   me(tab) { return profile('me', tab); },
@@ -140,6 +190,7 @@ const views = {
       <button class="primary big">Save</button></form>
       <div class="head"><b>Settings</b></div>
       <button class="btn big" data-act="theme">Switch to ${state.theme === 'dark' ? 'light' : 'dark'} mode</button>
+      <button class="btn big" data-act="autoplay">Auto-play videos: ${state.autoplay ? 'On' : 'Off (saves data)'}</button>
       <button class="btn big danger" data-act="reset">Delete my data from this phone</button>
       <p class="note">This first version saves everything on this phone only. Other people cannot see it until accounts are added.</p>`;
   },
@@ -182,6 +233,39 @@ const views = {
   },
 };
 
+function threadInfo(id = '') {
+  if (id.startsWith('g:')) { const g = GROUPS.find((x) => x.id === id.slice(2)); return g ? { name: g.name, avatar: groupAvatar(g) } : null; }
+  return SAMPLES.some((b) => b.id === id) ? { name: biz(id).name, avatar: avatar(id, 46) } : null;
+}
+const groupAvatar = (g) => `<span class="av ${g.color}" style="--s:46px">${initials(g.name)}</span>`;
+const preview = (m) => m.text || (m.offer ? 'Exchange offer' : m.meet ? 'Meeting plan' : { audio: 'Voice note', video: 'Video', photo: 'Photo' }[m.kind] || 'Message');
+
+function chatList() {
+  const q = chatQuery.trim().toLowerCase();
+  const rows = Object.keys(state.chats)
+    .filter((id) => threadInfo(id) && state.chats[id].length && (!id.startsWith('g:') || state.groups.includes(id.slice(2))))
+    .filter((id) => !q || [threadInfo(id).name, ...state.chats[id].map((m) => m.text || '')].join(' ').toLowerCase().includes(q))
+    .sort((a, b) => state.pinned.includes(b) - state.pinned.includes(a) || state.chats[b].at(-1).at - state.chats[a].at(-1).at);
+  return rows.map((id) => {
+    const last = state.chats[id].at(-1); const info = threadInfo(id);
+    return `<a class="glass person" href="#/chat/${id}">${info.avatar}<div><b>${e(info.name)}</b><small>${e(preview(last))}</small></div><small>${state.pinned.includes(id) ? 'Pinned · ' : ''}${ago(last.at)}</small></a>`;
+  }).join('') || empty('empty-chats', 'No messages', 'Open a business profile to start a chat.');
+}
+
+function bubble(id, m, i) {
+  const side = m.from === 'me' ? 'me' : '';
+  const menu = `<button class="ghost menu" data-act="messageMenu" data-id="${id}" data-i="${i}" aria-label="Message options">${icon('more', 16)}</button>`;
+  let body;
+  if (m.offer) {
+    const theirs = m.from !== 'me';
+    body = `<div class="glass offer"><small>${theirs ? 'Their offer' : 'Your offer'}</small>${trade(m.offer.give, m.offer.get, 'You give', 'You get')}
+      ${m.offer.state === 'open' && theirs ? `<div class="row"><button class="primary" data-act="answer" data-id="${id}" data-i="${i}" data-state="accepted">Accept</button><button class="btn" data-act="answer" data-id="${id}" data-i="${i}" data-state="declined">Decline</button></div>` : `<small class="state">${m.offer.state === 'open' ? 'Waiting for an answer' : e(m.offer.state)}</small>`}</div>`;
+  } else if (m.meet) body = `<div class="glass meet">${icon('pin', 22)}<div><b>Meet face to face</b><small>${e(m.meet.when)} · ${e(m.meet.where)}</small></div></div>`;
+  else if (m.media) body = `<div class="clip ${m.kind}">${media(m)}</div>`;
+  else body = `<div class="msg ${side}">${m.by ? `<em>${e(biz(m.by).name)}</em>` : ''}${m.forwarded ? '<em>Forwarded</em>' : ''}${m.reply ? `<blockquote>${e(m.reply)}</blockquote>` : ''}${e(m.text)}<small>${ago(m.at)}</small></div>`;
+  return `<div class="line-msg ${side}">${body}${menu}</div>`;
+}
+
 function profile(id, tab = 'all') {
   const b = biz(id); const owner = id === 'me';
   const posts = state.posts.filter((p) => p.by === id).sort((a, c) => (c.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || c.at - a.at);
@@ -189,14 +273,15 @@ function profile(id, tab = 'all') {
   const following = owner ? state.following.length : 0;
   const adverts = state.showcase.filter((c) => c.by === id);
   const shown = posts.filter((p) => tab === 'all' || p.kind === tab.slice(0, -1));
+  const savedLink = owner ? `<a class="btn big" href="#/saved">${icon('save', 18)} Saved posts</a>` : '';
   const body = tab === 'showcase'
     ? `${adverts.map((c) => `${advert(c)}${owner ? `<button class="ghost remove" data-act="removeAdvert" data-id="${c.id}">Remove</button>` : `<button class="btn big" data-act="offerSheet" data-id="${id}" data-want="${e(c.title)}">Make an offer</button>`}`).join('') || '<p class="note">No showcase yet.</p>'}${owner ? '<a class="addbox" href="#/new/showcase">+ Add a product to your showcase</a>' : ''}`
     : shown.map(postCard).join('') || empty('empty-posts', 'No posts yet', owner ? 'Share your first photo or video.' : 'Check back soon.', owner ? '<a class="primary" href="#/new">Create a post</a>' : '');
   return `<div class="banner"><img ${b.banner ? `data-media="${e(b.banner)}"` : 'src="assets/banner-default.svg"'} alt=""></div>
     <div class="glass profile">${avatar(id, 80)}<h1>${e(b.name)}</h1><small>${e(b.trade)} · ${e(b.place || b.city)}</small>${b.about ? `<p>${e(b.about)}</p>` : ''}
     <div class="stats"><a href="#/followers/${id}/followers"><b>${followers}</b><small>Followers</small></a><a href="#/followers/${id}/following"><b>${following}</b><small>Following</small></a><div><b>${posts.length}</b><small>Posts</small></div></div>
-    <div class="row">${owner ? `<a class="primary" href="#/edit">Edit profile</a><button class="btn" data-act="share" data-id="me">Share</button>` : `${followButton(id)}<a class="btn" href="#/chat/${id}">Message</a>`}</div></div>
-    <div class="tabs">${[['all', 'All'], ['videos', 'Videos'], ['photos', 'Photos'], ['showcase', 'Showcase']].map(([k, label]) => `<a class="${k === tab ? 'on' : ''}" href="#/${owner ? 'me' : 'b/' + id}/${k}">${label}</a>`).join('')}</div>${body}${nav(owner ? 'me' : 'explore')}`;
+    <div class="row">${owner ? `<a class="primary" href="#/edit">Edit profile</a><button class="btn" data-act="share" data-id="me">Share</button>` : `${followButton(id)}<a class="btn" href="#/chat/${id}">Message</a>`}</div>${savedLink}</div>
+    <div class="tabs">${[['all', 'All'], ['videos', 'Videos'], ['photos', 'Photos'], ['showcase', 'Showcase']].map(([k, label]) => `<a class="${k === tab ? 'on' : ''}" href="#/${owner ? 'me' : 'b/' + id}/${k}">${label}</a>`).join('')}</div>${body}${nav(owner ? 'me' : 'home')}`;
 }
 
 function results(query) {
@@ -220,6 +305,7 @@ async function fillMedia() {
 
 function render(keepScroll = false) {
   const y = window.scrollY;
+  const reelY = document.querySelector('.reels')?.scrollTop || 0;
   document.documentElement.dataset.theme = state?.theme || 'dark';
   sheet.innerHTML = '';
   if (!state) app.innerHTML = welcome();
@@ -229,6 +315,8 @@ function render(keepScroll = false) {
     app.dataset.view = name;
   }
   fillMedia();
+  if (keepScroll && reelY) document.querySelector('.reels')?.scrollTo({ top: reelY, behavior: 'instant' });
+  watchVideos();
   window.scrollTo(0, keepScroll ? y : app.dataset.view === 'chat' ? document.body.scrollHeight : 0);
 }
 
@@ -260,7 +348,54 @@ async function attach(file) {
   const { blob, kind } = await prepare(file);
   return { media: await putMedia(blob), kind };
 }
-const send = (id, message) => { (state.chats[id] ||= []).push({ from: 'me', at: Date.now(), ...message }); commit(); };
+const send = (id, message) => {
+  const reply = replying?.thread === id ? replying.text : undefined;
+  replying = null;
+  (state.chats[id] ||= []).push({ from: 'me', at: Date.now(), reply, ...message }); commit();
+};
+
+function stopRecording(discard = false) {
+  if (!recorder) return;
+  recorder.discard = discard;
+  recorder.stop();
+}
+async function record(id) {
+  if (recorder) { stopRecording(); return; }
+  if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) { toast('Voice notes do not work in this browser.'); return; }
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+  catch { toast('Allow the microphone to record a voice note.'); return; }
+  if (recorder || location.hash !== '#/chat/' + id) { stream.getTracks().forEach((t) => t.stop()); return; }
+  const rec = new MediaRecorder(stream); const parts = [];
+  const limit = setTimeout(() => stopRecording(), 120000);
+  rec.ondataavailable = (event) => parts.push(event.data);
+  rec.onstop = async () => {
+    clearTimeout(limit); stream.getTracks().forEach((t) => t.stop()); recorder = null;
+    if (rec.discard || !parts.length) return;
+    try { send(id, { kind: 'audio', media: await putMedia(new Blob(parts, { type: rec.mimeType })) }); render(); }
+    catch { toast('That voice note was not saved.'); }
+  };
+  recorder = rec; rec.start();
+  document.querySelector('.mic')?.classList.add('recording');
+  toast('Recording. Tap the microphone again to send.');
+}
+
+let watcher;
+function watchVideos() {
+  watcher?.disconnect();
+  const videos = document.querySelectorAll('.reel video');
+  if (!videos.length) return;
+  watcher = new IntersectionObserver((entries) => {
+    for (const { target, isIntersecting } of entries) {
+      const v = target.querySelector('video');
+      if (!v) continue;
+      v.muted = muted;
+      if (isIntersecting && state.autoplay) v.play().catch(() => {});
+      else v.pause();
+    }
+  }, { threshold: 0.6 });
+  document.querySelectorAll('.reel').forEach((r) => watcher.observe(r));
+}
 
 function openSheet(title, form, id, fields) {
   sheet.innerHTML = `<div class="dim" data-act="close"></div><form class="panel" data-form="${form}" data-id="${id}"><b>${title}</b>${fields}<button class="primary big">Send</button><button type="button" class="btn big" data-act="close">Cancel</button></form>`;
@@ -270,7 +405,39 @@ const actions = {
   back: () => (history.length > 1 ? history.back() : go('/home')),
   close: () => { sheet.innerHTML = ''; },
   follow: (id) => { state.following = toggle(state.following, id); },
-  like: (id) => { state.likes = toggle(state.likes, id); },
+  like: (id) => { if (state.reactions[id]) delete state.reactions[id]; else state.reactions[id] = 'love'; },
+  react: (id, el) => { if (state.reactions[id] === el.dataset.r) delete state.reactions[id]; else state.reactions[id] = el.dataset.r; },
+  reactSheet: (id) => { sheet.innerHTML = `<div class="dim" data-act="close"></div><div class="panel"><b>React</b><div class="reacts">${Object.entries(REACTIONS).map(([k, v]) => `<button class="btn" data-act="react" data-id="${id}" data-r="${k}" aria-label="${k}">${v}</button>`).join('')}</div></div>`; return false; },
+  savePost: (id) => { state.saved = toggle(state.saved, id); toast(state.saved.includes(id) ? 'Saved' : 'Removed from saved'); },
+  repost: (id) => {
+    if (state.posts.some((p) => p.by === 'me' && p.ref === id)) { toast('You already reposted this'); return false; }
+    state.posts.push({ id: 'r' + Date.now(), by: 'me', ref: id, at: Date.now() }); toast('Reposted to your page'); return undefined;
+  },
+  deleteComment: (id, el) => { state.comments[id] = state.comments[id].filter((c) => c.id !== el.dataset.c); },
+  videoFeed: (id) => { videoFeed = id; },
+  sound: () => { muted = !muted; document.querySelectorAll('.reel video').forEach((v) => { v.muted = muted; }); document.querySelector('[data-act=sound]').innerHTML = icon(muted ? 'mute' : 'sound', 22); return false; },
+  playVideo: (_id, el) => { const v = el.previousElementSibling; if (v.paused) v.play().catch(() => {}); else v.pause(); return false; },
+  autoplay: () => { state.autoplay = !state.autoplay; },
+  joinGroup: (id) => { state.groups = toggle(state.groups, id); },
+  pinChat: (id) => { state.pinned = toggle(state.pinned, id); },
+  cancelReply: () => { replying = null; },
+  messageMenu: (id, el) => {
+    const i = el.dataset.i; const m = state.chats[id][Number(i)];
+    sheet.innerHTML = `<div class="dim" data-act="close"></div><div class="panel"><b>Message</b><button class="btn big" data-act="replyTo" data-id="${id}" data-i="${i}">Reply</button>${m.offer || m.meet ? '' : `<button class="btn big" data-act="forwardSheet" data-id="${id}" data-i="${i}">Forward</button>`}<button class="btn big danger" data-act="deleteMessage" data-id="${id}" data-i="${i}">Delete for me</button><button class="btn big" data-act="close">Cancel</button></div>`;
+    return false;
+  },
+  replyTo: (id, el) => { replying = { thread: id, text: preview(state.chats[id][Number(el.dataset.i)]).slice(0, 80) }; },
+  deleteMessage: (id, el) => { state.chats[id].splice(Number(el.dataset.i), 1); },
+  forwardSheet: (id, el) => {
+    const to = [...SAMPLES.map((b) => b.id), ...state.groups.map((g) => 'g:' + g)].filter((x) => x !== id);
+    sheet.innerHTML = `<div class="dim" data-act="close"></div><div class="panel"><b>Forward to</b>${to.map((t) => `<button class="btn big" data-act="forward" data-id="${t}" data-from="${id}" data-i="${el.dataset.i}">${e(threadInfo(t).name)}</button>`).join('')}<button class="btn big" data-act="close">Cancel</button></div>`;
+    return false;
+  },
+  forward: (id, el) => {
+    const { text, media: file, kind } = state.chats[el.dataset.from][Number(el.dataset.i)];
+    (state.chats[id] ||= []).push({ from: 'me', at: Date.now(), text, media: file, kind, forwarded: true }); toast('Forwarded');
+  },
+  record: (id) => { record(id); return false; },
   filter: (id) => { state.filter = id; },
   theme: () => { state.theme = state.theme === 'dark' ? 'light' : 'dark'; },
   removeFollower: (id) => { state.followers = state.followers.filter((x) => x !== id); },
@@ -295,12 +462,12 @@ const actions = {
     return false;
   },
   pinPost: (id) => { const p = state.posts.find((x) => x.id === id); p.pinned = !p.pinned; },
-  deletePost: (id) => { if (!confirm('Delete this post?')) return false; state.posts = state.posts.filter((p) => p.id !== id); return undefined; },
+  deletePost: (id) => { if (!confirm('Delete this post?')) return false; state.posts = state.posts.filter((p) => p.id !== id && p.ref !== id); delete state.comments[id]; return undefined; },
 };
 
 const forms = {
   join(data) {
-    state = seed({ name: data.name, trade: data.trade, city: data.city, place: '', about: '', color: 'v' });
+    state = upgrade(seed({ name: data.name, trade: data.trade, city: data.city, place: '', about: '', color: 'v' }));
     commit(); go('/me'); render();
   },
   async post(data) {
@@ -335,6 +502,7 @@ const forms = {
     if (data.text) send(id, { text: data.text });
     render();
   },
+  comment(data, id) { (state.comments[id] ||= []).push({ id: 'k' + Date.now(), by: 'me', at: Date.now(), text: data.text }); commit(); render(true); },
   offer(data, id) { send(id, { offer: { give: data.give, get: data.get, state: 'open' } }); go('/chat/' + id); render(); },
   meet(data, id) { send(id, { meet: { when: data.when, where: data.where } }); render(); },
   wanted(data) { state.wanted.push({ have: data.have, want: data.want }); commit(); render(); },
@@ -357,6 +525,7 @@ document.addEventListener('submit', async (event) => {
   const data = {};
   for (const [key, value] of new FormData(form)) data[key] = typeof value === 'string' ? value.trim() : value;
   const button = form.querySelector('button:not([type=button])');
+  if (!button) return;
   if (button.disabled) return;
   button.disabled = true;
   try { await forms[form.dataset.form](data, form.dataset.id); }
@@ -365,6 +534,7 @@ document.addEventListener('submit', async (event) => {
 });
 
 document.addEventListener('input', (event) => {
+  if (event.target.id === 'chatSearch') { chatQuery = event.target.value; document.getElementById('chatList').innerHTML = chatList(); fillMedia(); }
   if (event.target.id === 'search') { query = event.target.value; document.getElementById('results').innerHTML = results(query); fillMedia(); }
 });
 
@@ -385,5 +555,5 @@ document.addEventListener('change', (event) => {
   document.getElementById('preview').innerHTML = file.type.startsWith('video/') ? `<video class="media" src="${url}" controls playsinline></video>` : `<img class="media" src="${url}" alt="Preview">`;
 });
 
-window.addEventListener('hashchange', () => render());
+window.addEventListener('hashchange', () => { stopRecording(true); replying = null; render(); });
 render();

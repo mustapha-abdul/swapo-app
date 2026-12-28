@@ -8,6 +8,32 @@ export const SAMPLES = [
   { id: 'lekki', name: 'Lekki Beauty', trade: 'Beauty', place: 'Lekki, Lagos', city: 'Lagos', color: 'v', about: 'Hair and skin products.', items: [{ have: 'Hair cream', want: 'Handbags' }] },
 ];
 
+export const GROUPS = [
+  { id: 'balogun', name: 'Balogun Traders', about: 'Fabric and fashion sellers', color: 'p' },
+  { id: 'phones', name: 'Phone Sellers Naija', about: 'Phones and accessories', color: 't' },
+  { id: 'food', name: 'Food Suppliers', about: 'Foodstuff exchange', color: 'a' },
+];
+
+// Added for everyone, including people who joined before these features.
+export function upgrade(state) {
+  if (!state) return state;
+  state.reactions ||= Object.fromEntries((state.likes || []).map((id) => [id, 'like']));
+  state.saved ||= [];
+  state.groups ||= [];
+  state.pinned ||= [];
+  state.autoplay ||= false;
+  state.comments ||= { s1: [{ id: 'k1', by: 'ife', at: Date.now() - 3600000, text: 'Do you have it in blue?' }] };
+  const now = Date.now();
+  const extras = [
+    { id: 'v1', by: 'bola', at: now - 1800000, kind: 'video', art: 'p', text: 'See our new Ankara designs.', have: 'Ankara', want: 'Lace', likes: 64 },
+    { id: 'v2', by: 'kano', at: now - 10800000, kind: 'video', art: 't', text: 'Unboxing new chargers.', have: 'Chargers', want: 'Phone cases', likes: 31 },
+    { id: 'v3', by: 'ife', at: now - 25200000, kind: 'video', art: 'a', text: 'Fresh palm oil from the farm.', have: 'Palm oil', want: 'Rice', likes: 22 },
+  ];
+  if (!state.videoSamples) { state.posts.push(...extras); state.videoSamples = true; }
+  state.chats['g:balogun'] ||= [{ from: 'them', by: 'bola', at: now - 7200000, text: 'Who has lace to exchange this week?' }];
+  return state;
+}
+
 export function seed(me) {
   const now = Date.now();
   return {
