@@ -25,6 +25,7 @@ const PATHS = {
   video: '<path d="M4 4h16v16H4zM10 9l5 3-5 3z"/>', save: '<path d="M6 4h12v16l-6-4-6 4z"/>', repost: '<path d="M4 11V8h13l-3-3M20 13v3H7l3 3"/>',
   mic: '<path d="M12 4a3 3 0 00-3 3v4a3 3 0 006 0V7a3 3 0 00-3-3zM6 11a6 6 0 0012 0M12 17v3"/>', sound: '<path d="M4 9h4l5-4v14l-5-4H4zM17 9a4 4 0 010 6"/>', mute: '<path d="M4 9h4l5-4v14l-5-4H4zM17 10l4 4M21 10l-4 4"/>', smile: '<circle cx="12" cy="12" r="9"/><path d="M8 14s1.500 2 4 2 4-2 4-2M9 9h.01M15 9h.01"/>',
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.500 1.500M17.500 17.500L19 19M19 5l-1.500 1.500M6.500 17.500L5 19"/>', moon: '<path d="M20 14.500A8 8 0 019.500 4 8 8 0 1020 14.500z"/>',
+  people: '<circle cx="9" cy="8" r="3.200"/><path d="M3.500 19c0-3.500 2.500-5.500 5.500-5.500s5.500 2 5.500 5.500zM16 5.500a3 3 0 010 5.500M17.500 13.800c2 .7 3 2.500 3 5.200"/>', menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
   share: '<path d="M14 5l6 6-6 6v-4c-6 0-9 2-10 6 0-8 4-11 10-11z"/>', more: '<path d="M5 12h.01M12 12h.01M19 12h.01"/>',
 };
 const icon = (name, size = 20) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${PATHS[name]}</svg>`;
@@ -46,8 +47,8 @@ function toast(message) {
 }
 
 const top = (title, sub = '', right = '') => `<header class="top"><button class="ghost ib" data-act="back" aria-label="Back">${icon('back')}</button><div><h1>${e(title)}</h1>${sub ? `<small>${e(sub)}</small>` : ''}</div>${right}</header>`;
-const nav = (on) => `<nav>${[['home', 'Home', 'home'], ['videos', 'Videos', 'video'], ['new', 'Post', 'plus'], ['chats', 'Chats', 'chat'], ['me', 'Business', 'shop']]
-  .map(([path, label, i]) => `<a href="#/${path}" class="${path === 'new' ? 'plus' : ''} ${on === path ? 'on' : ''}" aria-label="${label}">${icon(i, 22)}${path === 'new' ? '' : `<em>${label}</em>`}</a>`).join('')}</nav>`;
+const SECTIONS = [['home', 'Home', 'home'], ['explore', 'Businesses', 'people'], ['chats', 'Chats', 'chat'], ['videos', 'Videos', 'video'], ['alerts', 'Notifications', 'bell'], ['match', 'Swapo Match', 'swap']];
+const nav = (on) => `<nav class="tabbar" aria-label="Sections">${SECTIONS.map(([path, label, i]) => `<a href="#/${path}" class="${on === path ? 'on' : ''}" aria-label="${label}" ${on === path ? 'aria-current="page"' : ''} title="${label}">${icon(i, 23)}</a>`).join('')}</nav>`;
 const tabs = (items, current, act) => `<div class="tabs">${items.map(([key, label]) => `<button class="${key === current ? 'on' : ''}" data-act="${act}" data-id="${key}">${label}</button>`).join('')}</div>`;
 
 const media = (item, cls = '') => {
@@ -111,7 +112,9 @@ const views = {
     if (filter === 'near') posts = posts.filter((p) => biz(p.by).city.toLowerCase() === state.me.city.toLowerCase());
     if (filter === 'videos') posts = posts.filter((p) => p.kind === 'video');
     const owners = [...new Set(liveStatuses().map((s) => s.by).filter((id) => id !== 'me'))];
-    return `<header class="top brand"><img src="assets/icon.svg" alt=""><div><h1>Swapo</h1><small>by Rizqen International</small></div>${themeButton()}<a class="btn ib" href="#/explore" aria-label="Explore">${icon('search')}</a><a class="btn ib" href="#/alerts" aria-label="Notifications">${icon('bell')}</a></header>
+    return `<header class="top brand"><img src="assets/icon.svg" alt=""><div><h1>Swapo</h1><small>by Rizqen International</small></div><a class="btn ib" href="#/new" aria-label="Create a post">${icon('plus', 18)}</a><a class="btn ib" href="#/explore" aria-label="Search">${icon('search', 18)}</a>${themeButton()}<a class="btn ib" href="#/menu" aria-label="Menu">${icon('menu', 18)}</a></header>
+      <div class="composer"><a href="#/me" aria-label="Your business page">${avatar('me', 40)}</a><a class="ask" href="#/new">What do you have to exchange?</a></div>
+      <div class="makes"><a href="#/new">${icon('video', 17)} Video</a><a href="#/new">${icon('cam', 17)} Photo</a><a href="#/new/showcase">${icon('shop', 17)} Showcase</a></div>
       <div class="glass ring"><a href="#/new/status"><span class="av add" style="--s:52px">+</span><small>Status</small></a>
       ${liveStatuses().some((s) => s.by === 'me') ? `<a href="#/status/me">${avatar('me', 52)}<small>You</small></a>` : ''}
       ${owners.map((id) => `<a href="#/status/${id}">${avatar(id, 52)}<small>${e(biz(id).name.split(' ')[0])}</small></a>`).join('')}</div>
@@ -124,8 +127,8 @@ const views = {
     let list = state.posts.filter((p) => p.kind === 'video' && !p.ref).sort((a, b) => b.at - a.at);
     if (videoFeed === 'following') list = list.filter((p) => p.by === 'me' || state.following.includes(p.by));
     if (first) list.sort((a, b) => (b.id === first) - (a.id === first));
-    return `<div class="reeltop">${tabs([['all', 'For you'], ['following', 'Following']], videoFeed, 'videoFeed')}<button class="ghost ib" data-act="sound" aria-label="Sound on or off">${icon(muted ? 'mute' : 'sound', 22)}</button></div>
-      <div class="reels">${list.map(reel).join('') || empty('empty-posts', 'No videos yet', 'Follow businesses or post a video.')}</div>${nav('videos')}`;
+    return `<div class="reeltop"><a class="ghost ib" href="#/home" aria-label="Back to home">${icon('back', 22)}</a>${tabs([['all', 'For you'], ['following', 'Following']], videoFeed, 'videoFeed')}<button class="ghost ib" data-act="sound" aria-label="Sound on or off">${icon(muted ? 'mute' : 'sound', 22)}</button></div>
+      <div class="reels">${list.map(reel).join('') || empty('empty-posts', 'No videos yet', 'Follow businesses or post a video.')}</div>`;
   },
 
   post(id) {
@@ -137,13 +140,18 @@ const views = {
       <form class="compose glass" data-form="comment" data-id="${id}"><input name="text" placeholder="Write a comment" aria-label="Comment" autocomplete="off" required maxlength="300"><button class="primary ib" aria-label="Send">${icon('send', 18)}</button></form>`;
   },
 
+  menu() {
+    const items = [['me', 'shop', 'My business page'], ['saved', 'save', 'Saved posts'], ['me/showcase', 'shop', 'My showcase'], ['followers/me', 'people', 'Followers and following'], ['new/status', 'plus', 'Add a status'], ['edit', 'menu', 'Edit profile and settings']];
+    return `${top('Menu')}<a class="glass person" href="#/me">${avatar('me', 46)}<div><b>${e(state.me.name)}</b><small>View your page</small></div></a>${items.map(([path, i, label]) => `<a class="glass person item" href="#/${path}">${icon(i, 20)}<div>${label}</div></a>`).join('')}<button class="btn big" data-act="theme">Switch to ${theme() === 'dark' ? 'light' : 'dark'} mode</button>${nav('menu')}`;
+  },
+
   saved() {
     const list = state.posts.filter((p) => state.saved.includes(p.id)).sort((a, b) => b.at - a.at);
     return `${top('Saved')}${list.map(postCard).join('') || empty('empty-posts', 'Nothing saved', 'Tap the bookmark on any post or video.')}${nav('me')}`;
   },
 
   explore() {
-    return `${top('Explore', 'Find businesses and products')}<input id="search" class="field" type="search" placeholder="Search by name, product or city" aria-label="Search" value="${e(query)}"><div id="results">${results(query)}</div>${nav('home')}`;
+    return `${top('Explore', 'Find businesses and products')}<input id="search" class="field" type="search" placeholder="Search by name, product or city" aria-label="Search" value="${e(query)}"><div id="results">${results(query)}</div>${nav('explore')}`;
   },
 
   new(type = 'post') {
@@ -226,7 +234,7 @@ const views = {
       <form data-form="wanted" class="glass pad"><input class="field" name="have" placeholder="I have (for example, lace)" required maxlength="40"><input class="field" name="want" placeholder="I want (for example, Ankara)" required maxlength="40"><button class="primary big">Find a match</button></form>
       ${state.wanted.map((w, i) => `<div class="glass person"><div><b>${e(w.have)} for ${e(w.want)}</b></div><button class="ghost" data-act="removeWanted" data-id="${i}" aria-label="Remove">✕</button></div>`).join('')}
       <div class="head"><b>Matches</b></div>
-      ${matches.map((m) => `<article class="card"><header>${avatar(m.business.id)}<a class="who" href="#/b/${m.business.id}"><b>${e(m.business.name)}</b><small>${e(m.business.place)}</small></a></header>${trade(m.mine.have, m.theirs.have, 'You give', 'You get')}<div class="row"><button class="primary" data-act="offerSheet" data-id="${m.business.id}" data-want="${e(m.theirs.have)}">Make an offer</button></div></article>`).join('') || `<p class="note">${state.wanted.length ? 'No match yet. We check both sides: they must have what you want and want what you have.' : 'Add what you have and what you want.'}</p>`}${nav('home')}`;
+      ${matches.map((m) => `<article class="card"><header>${avatar(m.business.id)}<a class="who" href="#/b/${m.business.id}"><b>${e(m.business.name)}</b><small>${e(m.business.place)}</small></a></header>${trade(m.mine.have, m.theirs.have, 'You give', 'You get')}<div class="row"><button class="primary" data-act="offerSheet" data-id="${m.business.id}" data-want="${e(m.theirs.have)}">Make an offer</button></div></article>`).join('') || `<p class="note">${state.wanted.length ? 'No match yet. We check both sides: they must have what you want and want what you have.' : 'Add what you have and what you want.'}</p>`}${nav('match')}`;
   },
 
   alerts() {
@@ -234,7 +242,7 @@ const views = {
       ...state.posts.filter((p) => state.following.includes(p.by)).map((p) => ({ at: p.at, by: p.by, text: p.kind === 'video' ? 'posted a video' : 'posted an update', to: 'b/' + p.by })),
       ...state.statuses.filter((s) => isLive(s) && state.following.includes(s.by)).map((s) => ({ at: s.at, by: s.by, text: 'added a status', to: 'status/' + s.by })),
     ].sort((a, b) => b.at - a.at);
-    return `${top('Notifications')}${items.map((n) => `<a class="glass person" href="#/${n.to}">${avatar(n.by, 42)}<div><b>${e(biz(n.by).name)} ${n.text}</b><small>${ago(n.at)}</small></div></a>`).join('') || '<p class="note">Nothing new.</p>'}${nav('home')}`;
+    return `${top('Notifications')}${items.map((n) => `<a class="glass person" href="#/${n.to}">${avatar(n.by, 42)}<div><b>${e(biz(n.by).name)} ${n.text}</b><small>${ago(n.at)}</small></div></a>`).join('') || '<p class="note">Nothing new.</p>'}${nav('alerts')}`;
   },
 };
 
@@ -320,6 +328,8 @@ function render(keepScroll = false) {
     app.innerHTML = (Object.hasOwn(views, name) ? views[name] : views.home)(...args);
     app.dataset.view = name;
   }
+  const bar = app.querySelector('.tabbar');
+  if (bar) { const brand = app.querySelector('header.brand'); if (brand) brand.after(bar); else app.prepend(bar); }
   fillMedia();
   if (keepScroll && reelY) document.querySelector('.reels')?.scrollTo({ top: reelY, behavior: 'instant' });
   watchVideos();
